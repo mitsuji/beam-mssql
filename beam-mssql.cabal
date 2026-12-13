@@ -69,3 +69,22 @@ test-suite beam-mssql-integration
                   , text
                   , time
                   , uuid-types
+
+test-suite beam-mssql-test
+  import:           warnings
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Main.hs
+  other-modules:    Cases
+  default-language: Haskell2010
+  build-depends:    base
+                  , beam-mssql
+                  , beam-core
+                  , mssql-simple
+                  , ms-tds
+                  , bytestring
+                  , hspec            >= 2.7 && < 2.12
+                  , scientific
+                  , text
+                  , time
+                  , uuid-types

@@ -133,10 +133,13 @@ indexed text columns a length (`varchar (Just 100)`) in a migration.
   upserts (`MERGE` needs the columns of the conflict).
 * `RESTRICT` foreign key actions are written as `NO ACTION`.
 * Bugs of beam itself (all backends):
-  * `position_` writes `LIKE` (beam-core 0.11.1, `Combinators.hs`);
+  * `position_` writes `LIKE` (beam-core 0.11.1, `Combinators.hs`;
+    [haskell-beam/beam#831](https://github.com/haskell-beam/beam/issues/831));
   * `outerJoin_` of two subqueries gives both the same alias (beam-core
-    0.11.1, `SQL92.hs`);
-  * `renameTableTo` keeps the old name in the checked table (beam-migrate 0.6).
+    0.11.1, `SQL92.hs`;
+    [haskell-beam/beam#832](https://github.com/haskell-beam/beam/issues/832));
+  * `renameTableTo` keeps the old name in the checked table (beam-migrate 0.6;
+    [haskell-beam/beam#833](https://github.com/haskell-beam/beam/issues/833)).
 
 ## Tests
 

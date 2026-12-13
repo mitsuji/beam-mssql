@@ -90,7 +90,7 @@ import qualified Data.IntSet as IntSet
 import           Data.List (foldl')
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isJust)
+import           Data.Maybe (fromMaybe)
 import           Data.Proxy (Proxy (..))
 import           Data.Scientific (Scientific, base10Exponent, coefficient, formatScientific, FPFormat (..), toRealFloat)
 import           Data.String (IsString (..))
@@ -159,7 +159,7 @@ renderKey (MSSQLSyntax ps) = go (DL.toList ps)
     go (PValue v : rest) = Right (valueKey v) : go rest
 
 valueKey :: MSSQLValue -> T.Text
-valueKey (MSSQLValue pv lit) = case pv of
+valueKey (MSSQLValue param lit) = case param of
   ParamValue ti _ -> lit <> " :: " <> T.pack (show ti)
   TableValue n _ _ -> lit <> " :: " <> n
 
@@ -512,7 +512,7 @@ instance IsSql92FromOuterJoinSyntax MSSQLFromSyntax where
   outerJoin a b on = joinSyntax "FULL OUTER JOIN" a b (Just (fromMaybe trueE on))
 
 trueE :: MSSQLExpressionSyntax
-trueE = MSSQLExpressionSyntax KPredicate (emit "1 = 1")
+trueE = predicate2 (emit "1 = 1")
 
 joinSyntax :: T.Text -> MSSQLFromSyntax -> MSSQLFromSyntax -> Maybe MSSQLExpressionSyntax -> MSSQLFromSyntax
 joinSyntax kw a b on = MSSQLFromSyntax True $
@@ -600,8 +600,9 @@ instance IsSql92DeleteSyntax MSSQLDeleteSyntax where
 
 -- * Expressions
 
--- | Whether an expression is a value or a condition.
-data ExprKind = KValue | KPredicate
+-- | Whether an expression is a value or a condition, and whether the
+-- condition can be unknown (@EXISTS@, @IS NULL@ ... are never unknown).
+data ExprKind = KValue | KPredicate | KPredicate2
   deriving (Eq, Show, Generic)
 instance Hashable ExprKind
 
@@ -617,10 +618,24 @@ value, predicate :: MSSQLSyntax -> MSSQLExpressionSyntax
 value = MSSQLExpressionSyntax KValue
 predicate = MSSQLExpressionSyntax KPredicate
 
+-- | A condition that is never unknown.
+predicate2 :: MSSQLSyntax -> MSSQLExpressionSyntax
+predicate2 = MSSQLExpressionSyntax KPredicate2
+
+-- | 'predicate2' if all the operands are never unknown.
+predicateOf :: [MSSQLExpressionSyntax] -> MSSQLSyntax -> MSSQLExpressionSyntax
+predicateOf es
+  | all twoValued es = predicate2
+  | otherwise = predicate
+  where twoValued (MSSQLExpressionSyntax KPredicate2 _) = True
+        twoValued _ = False
+
 -- | The expression as a value: a condition becomes a @bit@ (@NULL@ when
--- unknown).
+-- unknown). A condition that is never unknown is written once.
 valueSyntax :: MSSQLExpressionSyntax -> MSSQLSyntax
 valueSyntax (MSSQLExpressionSyntax KValue s) = s
+valueSyntax (MSSQLExpressionSyntax KPredicate2 p) =
+  emit "CASE WHEN " <> p <> emit " THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END"
 valueSyntax (MSSQLExpressionSyntax KPredicate p) =
   emit "CASE WHEN " <> p <> emit " THEN CAST(1 AS bit) WHEN NOT " <> parens p <> emit " THEN CAST(0 AS bit) END"
 valueSyntax MSSQLExpressionDefault = emit "DEFAULT"
@@ -630,6 +645,7 @@ valueSyntax (MSSQLExpressionList es) = quantifierListSyntax es
 -- | The expression as a condition: a value @v@ becomes @v = 1@.
 predSyntax :: MSSQLExpressionSyntax -> MSSQLSyntax
 predSyntax (MSSQLExpressionSyntax KPredicate p) = p
+predSyntax (MSSQLExpressionSyntax KPredicate2 p) = p
 predSyntax e = parens (valueSyntax e) <> emit " = 1"
 
 fromMSSQLExpression :: MSSQLExpressionSyntax -> MSSQLSyntax
@@ -689,8 +705,8 @@ instance IsSql92ExpressionSyntax MSSQLExpressionSyntax where
 
   betweenE a b c = predicate (pv a <> emit " BETWEEN " <> pv b <> emit " AND " <> pv c)
 
-  andE a b = predicate (pp a <> emit " AND " <> pp b)
-  orE a b = predicate (pp a <> emit " OR " <> pp b)
+  andE a b = predicateOf [a, b] (pp a <> emit " AND " <> pp b)
+  orE a b = predicateOf [a, b] (pp a <> emit " OR " <> pp b)
   addE = binOp "+"
   subE = binOp "-"
   mulE = binOp "*"
@@ -710,17 +726,17 @@ instance IsSql92ExpressionSyntax MSSQLExpressionSyntax where
 
   castE e t = value (emit "CAST" <> parens (pv e <> emit " AS " <> fromMSSQLDataType t))
 
-  notE a = predicate (emit "NOT " <> pp a)
+  notE a = predicateOf [a] (emit "NOT " <> pp a)
   negateE a = value (emit "-" <> pv a)
-  isNullE a = predicate (pv a <> emit " IS NULL")
-  isNotNullE a = predicate (pv a <> emit " IS NOT NULL")
+  isNullE a = predicate2 (pv a <> emit " IS NULL")
+  isNotNullE a = predicate2 (pv a <> emit " IS NOT NULL")
   -- SQL Server has no IS TRUE: the bit (NULL when unknown) is compared.
-  isTrueE a = predicate (emit "COALESCE" <> parens (valueSyntax a <> emit ", 0") <> emit " = 1")
-  isNotTrueE a = predicate (emit "COALESCE" <> parens (valueSyntax a <> emit ", 0") <> emit " <> 1")
-  isFalseE a = predicate (emit "COALESCE" <> parens (valueSyntax a <> emit ", 1") <> emit " = 0")
-  isNotFalseE a = predicate (emit "COALESCE" <> parens (valueSyntax a <> emit ", 1") <> emit " <> 0")
-  isUnknownE a = predicate (pv a <> emit " IS NULL")
-  isNotUnknownE a = predicate (pv a <> emit " IS NOT NULL")
+  isTrueE a = predicate2 (emit "COALESCE" <> parens (valueSyntax a <> emit ", 0") <> emit " = 1")
+  isNotTrueE a = predicate2 (emit "COALESCE" <> parens (valueSyntax a <> emit ", 0") <> emit " <> 1")
+  isFalseE a = predicate2 (emit "COALESCE" <> parens (valueSyntax a <> emit ", 1") <> emit " = 0")
+  isNotFalseE a = predicate2 (emit "COALESCE" <> parens (valueSyntax a <> emit ", 1") <> emit " <> 0")
+  isUnknownE a = predicate2 (pv a <> emit " IS NULL")
+  isNotUnknownE a = predicate2 (pv a <> emit " IS NOT NULL")
   -- LEN ignores trailing spaces: measure with one more character.
   charLengthE a = value (emit "(LEN(" <> pv a <> emit " + N'.') - 1)")
   octetLengthE a = func "DATALENGTH" [a]
@@ -746,7 +762,7 @@ instance IsSql92ExpressionSyntax MSSQLExpressionSyntax where
           emit "(" <> datepart "second" <> emit " + " <> datepart "nanosecond" <> emit " / 1000000000.0)"
       datepart p = emit ("DATEPART(" <> p <> ", ") <> valueSyntax a <> emit ")"
 
-  existsE (MSSQLSelectSyntax s) = predicate (emit "EXISTS " <> parens s)
+  existsE (MSSQLSelectSyntax s) = predicate2 (emit "EXISTS " <> parens s)
   uniqueE _ = unsupported "UNIQUE (subquery)"
   subqueryE (MSSQLSelectSyntax s) = value (parens s)
 
@@ -800,16 +816,13 @@ unAgg :: T.Text -> Maybe MSSQLAggregationSetQuantifierSyntax -> MSSQLExpressionS
 unAgg fn q e = value $
   emit fn <> parens (maybe mempty (\(MSSQLAggregationSetQuantifierSyntax s) -> s <> emit " ") q <> valueSyntax e)
 
-binAgg :: T.Text -> Maybe MSSQLAggregationSetQuantifierSyntax -> MSSQLExpressionSyntax -> MSSQLExpressionSyntax -> MSSQLExpressionSyntax
-binAgg fn q a b = value $
-  emit fn <> parens (maybe mempty (\(MSSQLAggregationSetQuantifierSyntax s) -> s <> emit " ") q <>
-                     valueSyntax a <> emit ", " <> valueSyntax b)
-
 -- | @EVERY@ / @SOME@ as @MIN@ / @MAX@ over 1 and 0.
 boolAgg :: T.Text -> Maybe MSSQLAggregationSetQuantifierSyntax -> MSSQLExpressionSyntax -> MSSQLExpressionSyntax
 boolAgg fn q e = value $
   emit "CAST(" <> valueSyntax (unAgg fn q asInt) <> emit " AS bit)"
-  where asInt = value (emit "CASE WHEN " <> predSyntax e <> emit " THEN 1 WHEN NOT " <> pp e <> emit " THEN 0 END")
+  where asInt = case e of
+          MSSQLExpressionSyntax KPredicate2 p -> value (emit "CASE WHEN " <> p <> emit " THEN 1 ELSE 0 END")
+          _ -> value (emit "CASE WHEN " <> predSyntax e <> emit " THEN 1 WHEN NOT " <> pp e <> emit " THEN 0 END")
 
 instance IsSql99AggregationExpressionSyntax MSSQLExpressionSyntax where
   everyE = boolAgg "MIN"

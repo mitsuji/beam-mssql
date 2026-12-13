@@ -365,6 +365,8 @@ spec conn run = before_ (seed conn run) $ do
       us <- list $ orderBy_ (asc_ . _userName) $ filter_ (\u -> exists_ (filter_ (\p -> _postAuthor p ==. primaryKey u) (all_ (_posts testDb)))) allUsers
       names us `shouldBe` ["alice", "bob", "dave"]
       one (pure (subquery_ (aggregate_ (\_ -> as_ @Int32 countAll_) (all_ (_posts testDb))))) `shouldReturn` Just 5
+      flags <- list $ orderBy_ (asc_ . fst) $ fmap (\u -> (_userName u, exists_ (filter_ (\p -> _postAuthor p ==. primaryKey u) (all_ (_posts testDb))))) allUsers
+      flags `shouldBe` [("alice", True), ("bob", True), ("carol", False), ("dave", True)]
     it "uses IN (subquery)" $ do
       us <- list $ orderBy_ (asc_ . _userName) $ filter_ (\u -> _userId u `inQuery_` fmap (\p -> let UserId a = _postAuthor p in a) (all_ (_posts testDb))) allUsers
       names us `shouldBe` ["alice", "bob", "dave"]

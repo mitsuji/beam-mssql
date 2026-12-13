@@ -25,6 +25,10 @@ import           Database.Beam.MSSQL.Syntax hiding (insertValues, insertOnConfli
 import           Database.MSSQLServer.Query.Param (Param (..), ParamValue (..))
 import           Database.Tds.Message (TypeInfo (..))
 
+import           Database.Beam.Haskell.Syntax (HsDataType (..))
+import           Database.Beam.MSSQL.Migrate (mssqlDataTypeFromCatalog, mssqlTypeToHs)
+import           Data.List (isInfixOf)
+
 import           Cases
 
 lit :: forall a s. BeamSqlBackendCanSerialize MSSQL a => a -> QExpr MSSQL s a
@@ -197,7 +201,37 @@ main = hspec $ do
         , dataType characterLargeObjectType
         , dataType (numericType (Just (10, Just 2)))
         , dataType mssqlIdentityType
-        ] `shouldBe` ["NVARCHAR(10)", "NVARCHAR(MAX)", "NCHAR(3)", "BIT", "FLOAT", "DATETIME2", "DATETIMEOFFSET", "VARBINARY(MAX)", "NVARCHAR(MAX)", "NUMERIC(10, 2)", "INT IDENTITY(1,1)"]
+        ] `shouldBe` ["NVARCHAR(10)", "NVARCHAR(MAX)", "NCHAR(3)", "BIT", "FLOAT", "DATETIME2(7)", "DATETIMEOFFSET(7)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "NUMERIC(10, 2)", "INT IDENTITY(1,1)"]
+
+  describe "types read from the catalog" $ do
+    let cat t l p s = mssqlDataTypeFromCatalog t l p s False 1 1
+    it "equal the types of a schema" $ do
+      cat "nvarchar" (-1) 0 0 `shouldBe` varCharType Nothing Nothing
+      cat "nvarchar" 200 0 0 `shouldBe` varCharType (Just 100) Nothing
+      cat "nchar" 2 0 0 `shouldBe` charType Nothing Nothing
+      cat "int" 4 10 0 `shouldBe` intType
+      cat "bigint" 8 19 0 `shouldBe` bigIntType
+      cat "float" 8 53 0 `shouldBe` doubleType
+      cat "real" 4 24 0 `shouldBe` floatType (Just 10)
+      cat "decimal" 9 18 0 `shouldBe` decimalType Nothing
+      cat "numeric" 13 20 10 `shouldBe` numericType (Just (20, Just 10))
+      cat "datetime2" 8 27 7 `shouldBe` timestampType Nothing False
+      cat "datetimeoffset" 10 34 3 `shouldBe` timestampType (Just 3) True
+      cat "time" 5 16 7 `shouldBe` timeType Nothing False
+      cat "varbinary" (-1) 0 0 `shouldBe` binaryLargeObjectType
+      cat "bit" 1 1 0 `shouldBe` booleanType
+      cat "uniqueidentifier" 16 0 0 `shouldBe` mssqlUniqueIdentifierType
+      cat "tinyint" 1 3 0 `shouldBe` mssqlDataType "tinyint"
+      mssqlDataTypeFromCatalog "int" 4 10 0 True 1 1 `shouldBe` mssqlIdentityType
+    it "keeps other types as they are" $ do
+      dataType (cat "varchar" 10 0 0) `shouldBe` "VARCHAR(10)"
+      dataType (cat "money" 8 19 4) `shouldBe` "MONEY"
+      dataType (mssqlDataTypeFromCatalog "int" 4 10 0 True 100 5) `shouldBe` "INT IDENTITY(100,5)"
+    it "convert to Haskell" $ do
+      fmap (show . hsDataTypeType) (mssqlTypeToHs (numericType (Just (20, Just 10)))) `shouldSatisfy` maybe False ("Scientific" `isInfixOf`)
+      fmap (show . hsDataTypeType) (mssqlTypeToHs mssqlIdentityType) `shouldSatisfy` maybe False ("SqlSerial" `isInfixOf`)
+      fmap (show . hsDataTypeType) (mssqlTypeToHs (timestampType (Just 3) False)) `shouldSatisfy` maybe False ("LocalTime" `isInfixOf`)
+      fmap (show . hsDataTypeType) (mssqlTypeToHs (mssqlDataType "money")) `shouldBe` Nothing
 
   describe "insert" $ do
     it "writes VALUES" $

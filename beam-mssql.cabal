@@ -33,6 +33,8 @@ library
   exposed-modules:  Database.Beam.MSSQL
                     Database.Beam.MSSQL.Syntax
                     Database.Beam.MSSQL.Connection
+                    Database.Beam.MSSQL.Migrate
+  other-modules:    Database.Beam.MSSQL.Internal.ConnectionString
   build-depends:    base             >= 4.16 && < 5
                   , beam-core        >= 0.11 && < 0.12
                   , beam-migrate     >= 0.6 && < 0.7
@@ -55,6 +57,7 @@ test-suite beam-mssql-integration
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test-integration
   main-is:          Main.hs
+  other-modules:    Migrate
   default-language: Haskell2010
   ghc-options:      -threaded
   build-depends:    base
@@ -68,6 +71,7 @@ test-suite beam-mssql-integration
                   , scientific
                   , text
                   , time
+                  , unordered-containers
                   , uuid-types
 
 test-suite beam-mssql-test
@@ -80,6 +84,7 @@ test-suite beam-mssql-test
   build-depends:    base
                   , beam-mssql
                   , beam-core
+                  , beam-migrate
                   , mssql-simple
                   , ms-tds
                   , bytestring

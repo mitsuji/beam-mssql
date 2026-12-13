@@ -111,6 +111,7 @@ import           Database.Beam.Query.CustomSQL (IsCustomSqlSyntax (..))
 import           Database.Beam.Migrate.SQL.SQL92
 import           Database.Beam.Migrate.SQL.Builder (SqlConstraintAttributesBuilder (..), sqlConstraintAttributesSerialized)
 import           Database.Beam.Migrate.Serialization
+import           Database.Beam.Migrate.Checks (HasDataTypeCreatedCheck (..))
 
 import           Database.MSSQLServer.Query.Param (Param (..), ParamValue (..), ToParam (..))
 import           Database.Tds.Message (TypeInfo (..))
@@ -1050,16 +1051,25 @@ data MSSQLDataTypeSyntax = MSSQLDataTypeSyntax
   , mssqlDataTypeSerialized :: BeamSerializedDataType
   }
 
+-- | Types are equal when they are written the same, ignoring case: the
+-- types read from the catalog are compared with the types of a schema.
 instance Eq MSSQLDataTypeSyntax where
-  a == b = fromMSSQLDataType a == fromMSSQLDataType b
+  a == b = dataTypeKey a == dataTypeKey b
 instance Hashable MSSQLDataTypeSyntax where
-  hashWithSalt s = hashWithSalt s . fromMSSQLDataType
+  hashWithSalt s = hashWithSalt s . dataTypeKey
+
+dataTypeKey :: MSSQLDataTypeSyntax -> T.Text
+dataTypeKey = T.toCaseFold . renderLiteral . fromMSSQLDataType
 instance Show MSSQLDataTypeSyntax where
   show = show . fromMSSQLDataType
 instance Sql92DisplaySyntax MSSQLDataTypeSyntax where
   displaySyntax = displaySyntax . fromMSSQLDataType
 instance Sql92SerializableDataTypeSyntax MSSQLDataTypeSyntax where
   serializeDataType = fromBeamSerializedDataType . mssqlDataTypeSerialized
+
+-- | Types are created with their tables.
+instance HasDataTypeCreatedCheck MSSQLDataTypeSyntax where
+  dataTypeHasBeenCreated _ _ = True
 
 -- | A SQL Server type given by its T-SQL, e.g. @mssqlDataType "money"@.
 mssqlDataType :: T.Text -> MSSQLDataTypeSyntax
@@ -1069,19 +1079,19 @@ mssqlDataType t = MSSQLDataTypeSyntax (emit t)
 dt :: T.Text -> BeamSerializedDataType -> MSSQLDataTypeSyntax
 dt t = MSSQLDataTypeSyntax (emit t)
 
-optPrec :: Maybe Word -> T.Text
-optPrec = maybe "" (\p -> "(" <> showT p <> ")")
-
 lenOrMax :: Maybe Word -> T.Text
 lenOrMax = maybe "(MAX)" (\p -> "(" <> showT p <> ")")
 
+-- | Each type is written in full (@DATETIME2(7)@, @DECIMAL(18, 0)@,
+-- @NCHAR(1)@), as SQL Server reports it, so that a schema can be compared
+-- with the database.
 instance IsSql92DataTypeSyntax MSSQLDataTypeSyntax where
   domainType nm = MSSQLDataTypeSyntax (quotedIdentifier nm) (domainType nm)
   -- Text is Unicode: CHAR and VARCHAR are NCHAR and NVARCHAR. VARCHAR with
   -- no length is NVARCHAR(MAX) (in T-SQL it would be one character).
-  charType p cs = dt ("NCHAR" <> optPrec p) (charType p cs)
+  charType p cs = dt ("NCHAR" <> lenOr1 p) (charType p cs)
   varCharType p cs = dt ("NVARCHAR" <> lenOrMax p) (varCharType p cs)
-  nationalCharType p = dt ("NCHAR" <> optPrec p) (nationalCharType p)
+  nationalCharType p = dt ("NCHAR" <> lenOr1 p) (nationalCharType p)
   nationalVarCharType p = dt ("NVARCHAR" <> lenOrMax p) (nationalVarCharType p)
   bitType p = dt "BIT" (bitType p)
   varBitType p = dt ("VARBINARY" <> lenOrMax p) (varBitType p)
@@ -1089,18 +1099,27 @@ instance IsSql92DataTypeSyntax MSSQLDataTypeSyntax where
   decimalType p = dt ("DECIMAL" <> numPrec p) (decimalType p)
   intType = dt "INT" intType
   smallIntType = dt "SMALLINT" smallIntType
-  floatType p = dt ("FLOAT" <> optPrec p) (floatType p)
+  -- FLOAT(1) to FLOAT(24) is REAL.
+  floatType (Just p) | p <= 24 = dt "REAL" (floatType (Just p))
+  floatType p = dt "FLOAT" (floatType p)
   doubleType = dt "FLOAT" doubleType
   realType = dt "REAL" realType
   dateType = dt "DATE" dateType
-  timeType p tz = dt ("TIME" <> optPrec p) (timeType p tz)
-  timestampType p False = dt ("DATETIME2" <> optPrec p) (timestampType p False)
-  timestampType p True = dt ("DATETIMEOFFSET" <> optPrec p) (timestampType p True)
+  timeType p tz = dt ("TIME" <> fracPrec p) (timeType p tz)
+  timestampType p False = dt ("DATETIME2" <> fracPrec p) (timestampType p False)
+  timestampType p True = dt ("DATETIMEOFFSET" <> fracPrec p) (timestampType p True)
 
+-- | The digits of fractional seconds: 7 by default.
+fracPrec :: Maybe Word -> T.Text
+fracPrec p = "(" <> showT (fromMaybe 7 p) <> ")"
+
+lenOr1 :: Maybe Word -> T.Text
+lenOr1 p = "(" <> showT (fromMaybe 1 p) <> ")"
+
+-- | Precision and scale: 18 and 0 by default.
 numPrec :: Maybe (Word, Maybe Word) -> T.Text
-numPrec Nothing = ""
-numPrec (Just (p, Nothing)) = "(" <> showT p <> ")"
-numPrec (Just (p, Just s)) = "(" <> showT p <> ", " <> showT s <> ")"
+numPrec p = let (n, s) = maybe (18, 0) (\(n', s') -> (n', fromMaybe 0 s')) p
+            in "(" <> showT n <> ", " <> showT s <> ")"
 
 instance IsSql99DataTypeSyntax MSSQLDataTypeSyntax where
   characterLargeObjectType = dt "NVARCHAR(MAX)" characterLargeObjectType
@@ -1110,7 +1129,7 @@ instance IsSql99DataTypeSyntax MSSQLDataTypeSyntax where
   rowType _ = unsupported "row types"
 
 instance IsSql2003BinaryAndVarBinaryDataTypeSyntax MSSQLDataTypeSyntax where
-  binaryType p = dt ("BINARY" <> optPrec p) (binaryType p)
+  binaryType p = dt ("BINARY" <> lenOr1 p) (binaryType p)
   varBinaryType p = dt ("VARBINARY" <> lenOrMax p) (varBinaryType p)
 
 instance IsSql2008BigIntDataTypeSyntax MSSQLDataTypeSyntax where

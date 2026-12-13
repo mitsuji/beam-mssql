@@ -12,7 +12,7 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE UndecidableInstances #-}
-{-# OPTIONS_GHC -Wno-missing-signatures -Wno-unused-top-binds -Wno-orphans #-}
+{-# OPTIONS_GHC -Wno-missing-signatures -Wno-unused-top-binds -Wno-orphans -Wno-type-defaults #-}
 
 -- | Tests against a real SQL Server. Settings from the environment:
 -- MSSQL_HOST (skipped when unset), MSSQL_PORT, MSSQL_USER, MSSQL_PASSWORD,
@@ -20,11 +20,10 @@
 -- CA; otherwise the certificate is trusted), BEAM_DEBUG (print statements).
 module Main (main) where
 
-import           Control.Exception (SomeException, try, evaluate)
-import           Control.Monad (forM_, void)
+import           Control.Exception (SomeException, try)
+import           Control.Monad (forM_)
 import           Data.Int
-import           Data.IORef
-import           Data.List (sort, sortOn)
+import           Data.List (sort)
 import           Data.Maybe (fromMaybe, isNothing, isJust)
 import           Data.Scientific (Scientific)
 import           Data.Text (Text)
@@ -37,13 +36,15 @@ import           System.Environment (lookupEnv)
 import           System.Exit (exitSuccess)
 import           Test.Hspec
 
+import qualified Migrate
+
 import           Database.Beam
 import           Database.Beam.Backend.SQL (BeamRowReadError (..), ColumnParseError (..), BeamSqlBackendCanSerialize)
 import           Database.Beam.Backend.SQL.BeamExtensions
 import           Database.Beam.MSSQL
 import           Database.Beam.Query.Internal (unsafeRetype)
 import           Database.MSSQLServer.Connection
-import           Database.MSSQLServer.Query (SqlError (..), sql, Only (..), withTransaction)
+import           Database.MSSQLServer.Query (SqlError (..), sql, withTransaction)
 
 
 -- * Schema
@@ -199,8 +200,19 @@ main = do
       conn <- connectWith settings
       let run :: MSSQLM a -> IO a
           run = if debug then runBeamMSSQLDebug putStrLn conn else runBeamMSSQL conn
+      -- beam-migrate makes a whole database match a schema: its tests use
+      -- a database of their own.
+      migrateDb <- fromMaybe "beam_mssql_migrate" <$> lookupEnv "MSSQL_MIGRATE_DATABASE"
+      sql conn (T.pack ("IF DB_ID(N'" ++ migrateDb ++ "') IS NULL CREATE DATABASE [" ++ migrateDb ++ "]")) :: IO ()
+      mconn <- connectWith settings { csDatabase = migrateDb }
+      let mrun :: MSSQLM a -> IO a
+          mrun = if debug then runBeamMSSQLDebug putStrLn mconn else runBeamMSSQL mconn
+          connStr = "Server=" ++ host ++ "," ++ show port ++ ";Database=" ++ migrateDb ++ ";User Id=" ++ user
+                    ++ ";Password={" ++ concatMap (\c -> if c == '}' then "}}" else [c]) pass ++ "}"
+                    ++ ";TrustServerCertificate=True"
       hspec $ do
         beforeAll_ (resetSchema conn) $ spec conn run
+        Migrate.spec connStr mconn mrun
 
 resetSchema :: Connection -> IO ()
 resetSchema conn = forM_ schemaSql $ \s -> sql conn s :: IO ()
@@ -311,8 +323,8 @@ spec conn run = before_ (seed conn run) $ do
     it "selects values without a table" $ do
       one (pure (lit (42 :: Int32), lit ("x" :: Text))) `shouldReturn` Just (42, "x")
     it "runs runSelectReturningOne" $ do
-      u <- one $ filter_ (\u -> _userName u ==. "bob") allUsers
-      fmap _userEmail u `shouldBe` Just "bob@example.com"
+      r <- one $ filter_ (\u -> _userName u ==. "bob") allUsers
+      fmap _userEmail r `shouldBe` Just "bob@example.com"
       one (filter_ (\u -> _userName u ==. "nobody") allUsers) `shouldReturn` Nothing
     it "looks up by primary key" $ do
       u <- run $ runSelectReturningOne $ lookup_ (_users testDb) (UserId 3)

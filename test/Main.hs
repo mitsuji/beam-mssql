@@ -92,6 +92,8 @@ main = hspec $ do
       selectSql (select (pure ( as_ @Int32 (charLength_ (lit ("ab" :: Text))), as_ @Int32 (octetLength_ (lit ("ab" :: Text)))
                               , trim_ (lit ("ab" :: Text)), concat_ [lit ("a" :: Text), lit "b"]
                               , lower_ (lit ("A" :: Text))))) `shouldBe` "SELECT (LEN((N'ab') + N'.') - 1) AS [res0], DATALENGTH(N'ab') AS [res1], LTRIM(RTRIM(N'ab')) AS [res2], ((N'a') + (N'b')) AS [res3], LOWER(N'A') AS [res4]"
+    it "writes position_ with CHARINDEX (haskell-beam/beam#831)" $
+      selectSql (select (pure (as_ @Int32 (position_ (lit ("b" :: Text)) (lit "abc"))))) `shouldBe` "SELECT CHARINDEX(N'b', N'abc') AS [res0]"
     it "writes LIKE, BETWEEN and IN" $
       selectSql (select (fmap _userName (filter_ (\u -> (_userName u `like_` "a%") &&. between_ (_userId u) 1 3 &&. _userName u `in_` ["a", "b"]) allUsers))) `shouldBe` "SELECT [t0].[name] AS [res0] FROM [users] AS [t0] WHERE (([t0].[name]) LIKE (N'a%')) AND ((([t0].[id]) BETWEEN (1) AND (3)) AND (([t0].[name]) IN (N'a', N'b')))"
     it "writes a row IN with EXISTS" $
@@ -124,6 +126,9 @@ main = hspec $ do
       selectSql (select (do { u <- allUsers; p <- join_ (_posts testDb) (\p -> _postAuthor p ==. primaryKey u); pure (_userName u, _postTitle p) })) `shouldBe` "SELECT [t0].[name] AS [res0], [t1].[title] AS [res1] FROM [users] AS [t0] INNER JOIN [posts] AS [t1] ON ([t1].[author_id]) = ([t0].[id])"
     it "writes a left join" $
       selectSql (select (do { u <- allUsers; p <- leftJoin_ (all_ (_posts testDb)) (\p -> _postAuthor p ==. primaryKey u); pure (_userName u, _postTitle p) })) `shouldBe` "SELECT [t0].[name] AS [res0], [t1].[title] AS [res1] FROM [users] AS [t0] LEFT JOIN [posts] AS [t1] ON ([t1].[author_id]) = ([t0].[id])"
+    it "writes a full outer join of two subqueries with two aliases (haskell-beam/beam#832)" $
+      selectSql (select (outerJoin_ (filter_ (\u -> _userId u >. 1) allUsers) (filter_ (\p -> _postScore p >. 1) (all_ (_posts testDb)))
+                                    (\(u, p) -> _postAuthor p ==. primaryKey u))) `shouldBe` "SELECT [t0].[res0] AS [res0], [t0].[res1] AS [res1], [t0].[res2] AS [res2], [t0].[res3] AS [res3], [t1].[res0] AS [res4], [t1].[res1] AS [res5], [t1].[res2] AS [res6], [t1].[res3] AS [res7] FROM (SELECT [t0].[id] AS [res0], [t0].[name] AS [res1], [t0].[age] AS [res2], [t0].[active] AS [res3] FROM [users] AS [t0] WHERE ([t0].[id]) > (1)) AS [t0] FULL OUTER JOIN (SELECT [t0].[id] AS [res0], [t0].[author_id] AS [res1], [t0].[title] AS [res2], [t0].[score] AS [res3] FROM [posts] AS [t0] WHERE ([t0].[score]) > (CAST(1.0 AS float))) AS [t1] ON ([t1].[res1]) = ([t0].[res0])"
     it "writes a cross join" $
       selectSql (select ((,) <$> fmap _userName allUsers <*> fmap _pairV (all_ (_pairs testDb)))) `shouldBe` "SELECT [t0].[name] AS [res0], [t1].[v] AS [res1] FROM [users] AS [t0] CROSS JOIN [pairs] AS [t1]"
     it "groups" $

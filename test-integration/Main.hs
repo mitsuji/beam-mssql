@@ -350,6 +350,11 @@ spec conn run = before_ (seed conn run) $ do
                       , trim_ (lit ("  x  " :: Text)), concat_ [val_ "a", lit ("b" :: Text), val_ "c"]
                       , as_ @Int32 (octetLength_ (lit ("ab" :: Text))))
       r `shouldBe` Just (7, "abc", "ABC", "x", "abc", 4)
+    it "uses position_ (haskell-beam/beam#831)" $ do
+      r <- one $ pure ( as_ @Int32 (position_ (lit ("ll" :: Text)) (lit "hello"))
+                      , as_ @Int32 (position_ (lit ("x" :: Text)) (lit "hello"))
+                      , as_ @Int32 (position_ (lit ("%" :: Text)) (lit "50%")) )
+      r `shouldBe` Just (3, 0, 3)
     it "uses CASE, COALESCE and maybe_" $ do
       rs <- list $ orderBy_ (\(n, _, _, _) -> asc_ n) $ fmap (\u -> ( _userName u
                                                        , if_ [ (_userAge u >. just_ 35) `then_` lit ("old" :: Text)
@@ -422,6 +427,12 @@ spec conn run = before_ (seed conn run) $ do
       sort (map (\(u, p) -> (fmap _userName u, fmap _postTitle p)) rs) `shouldBe`
         sort [ (Nothing, Just "hello"), (Just "bob", Just "again"), (Nothing, Just "bob's post")
              , (Just "alice", Just "dave 1"), (Nothing, Just "dave 2"), (Just "carol", Nothing), (Just "dave", Nothing) ]
+    it "full outer joins two subqueries (haskell-beam/beam#832)" $ do
+      rs <- list $ outerJoin_ (filter_ (\u -> _userName u /=. "carol") allUsers) (filter_ (\p -> _postScore p >. 1) (all_ (_posts testDb)))
+                              (\(u, p) -> _postEditor p ==. just_ (primaryKey u))
+      sort (map (\(u, p) -> (fmap _userName u, fmap _postTitle p)) rs) `shouldBe`
+        sort [ (Nothing, Just "hello"), (Just "bob", Just "again"), (Nothing, Just "bob's post")
+             , (Just "alice", Just "dave 1"), (Nothing, Just "dave 2"), (Just "dave", Nothing) ]
     it "cross joins" $ do
       rs <- list $ (,) <$> fmap _userName allUsers <*> fmap _pairV (all_ (_pairs testDb))
       length rs `shouldBe` 20

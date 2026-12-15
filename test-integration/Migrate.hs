@@ -223,6 +223,16 @@ spec connStr conn run = describe "beam-migrate" $ before_ (dropAll conn) $ do
     columnsOf conn "bmm_steps" `shouldReturn` []
     columnsOf conn "bmm_steps2" `shouldReturn` [("id", "int", False), ("label", "nvarchar", False), ("count", "int", False)]
 
+  it "reads and writes the table renamed by renameTableTo (haskell-beam/beam#833)" $ do
+    db <- run (runMigrationSteps 0 Nothing steps (\_ _ -> executeMigration runNoReturn))
+    run (verifySchema migrationBackend db) >>= \r -> case r of
+      VerificationSucceeded -> pure ()
+      VerificationFailed ps -> expectationFailure ("missing: " ++ show ps)
+    let t = _steps2 (unCheckDatabase db)
+    run (runInsert (insert t (insertValues [Step2 1 "one" 2])))
+    rs <- run (runSelectReturningList (select (all_ t)))
+    map (\x -> (_step2Id x, _step2Label x, _step2Count x)) rs `shouldBe` [(1, "one", 2)]
+
   it "drops a table" $ do
     run (executeMigration runNoReturn (stepV1 >>= \db -> dropTable (_steps db)))
     columnsOf conn "bmm_steps" `shouldReturn` []

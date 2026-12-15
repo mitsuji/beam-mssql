@@ -998,7 +998,7 @@ scientificValue :: Scientific -> MSSQLValueSyntax
 scientificValue x
   | prec <= 38 =
       MSSQLValueSyntax $ emitValue $
-        MSSQLValue (ParamValue (TIDecimalN (fromIntegral prec) (fromIntegral scale)) (Just (LB.pack bytes)))
+        MSSQLValue (ParamValue (TIDecimalN (fromIntegral prec) (fromIntegral scale)) (Just (B.pack bytes)))
                    ("CAST(" <> T.pack (formatScientific Fixed Nothing x) <> " AS decimal("
                     <> showT prec <> ", " <> showT scale <> "))")
   | otherwise = sqlValueSyntax (toRealFloat x :: Double)

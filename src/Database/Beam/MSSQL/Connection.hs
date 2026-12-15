@@ -254,7 +254,7 @@ instance FromField ScientificField where
     TIFltN8 -> fromFloatDigits <$> (fromField ti rb :: Either String Double)
     _ -> (fromInteger <$> (fromField ti rb :: Either String Integer))
     where
-      decimal s = case LB.unpack bs of
+      decimal s = case B.unpack bs of
         sign : ds ->
           let n = foldr (\d acc -> acc * 256 + toInteger d) 0 ds
           in Right (scientific (if sign == 0 then negate n else n) (negate (fromIntegral s)))

@@ -62,8 +62,9 @@ test-suite beam-mssql-integration
   ghc-options:      -threaded
   build-depends:    base
                   , beam-mssql
-                  , beam-core
-                  , beam-migrate
+                    -- the fixes of haskell-beam/beam#831, #832 and #833 (tested here)
+                  , beam-core        >= 0.11.2
+                  , beam-migrate     >= 0.6.1
                   , mssql-simple
                   , ms-tds
                   , bytestring
@@ -83,8 +84,9 @@ test-suite beam-mssql-test
   default-language: Haskell2010
   build-depends:    base
                   , beam-mssql
-                  , beam-core
-                  , beam-migrate
+                    -- the fixes of haskell-beam/beam#831, #832 and #833 (tested here)
+                  , beam-core        >= 0.11.2
+                  , beam-migrate     >= 0.6.1
                   , mssql-simple
                   , ms-tds
                   , bytestring
